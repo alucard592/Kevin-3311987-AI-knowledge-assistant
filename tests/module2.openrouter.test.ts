@@ -39,6 +39,7 @@ const catalog = {
       pricing: {
         prompt: "0",
         completion: "0",
+        request: "0",
       },
 
       supported_parameters: [
@@ -213,6 +214,50 @@ describe("Módulo II - OpenRouter Structured", () => {
 
     expect(fakeFetch).toHaveBeenCalledOnce();
   });
+
+  describe.each(["structured", "json_mode"] as const)(
+    "Política de gratuidad en %s",
+    (mode) => {
+      it.each([
+        { label: "cargo por solicitud", pricing: { request: "0.01" } },
+        { label: "precio por solicitud ausente", pricing: { request: undefined } },
+        { label: "precio por solicitud vacío", pricing: { request: " " } },
+        { label: "precio por solicitud inválido", pricing: { request: "NaN" } },
+        { label: "precio por solicitud nulo", pricing: { request: null } },
+        { label: "cargo de entrada", pricing: { prompt: "0.01" } },
+        { label: "cargo de salida", pricing: { completion: "0.01" } },
+        { label: "precio de entrada vacío", pricing: { prompt: "" } },
+        { label: "precio diminuto no nulo", pricing: { request: "1e-999" } },
+      ])("rechaza $label antes de generar", async ({ pricing }) => {
+        const fakeFetch = vi.fn(
+          async (url: string | URL): Promise<Response> =>
+            new Response(JSON.stringify({
+              data: [{
+                ...catalog.data[0],
+                pricing: { ...catalog.data[0].pricing, ...pricing },
+              }],
+            }), { status: 200 })
+        );
+
+        const client = new OpenRouterStructuredClient({
+          apiKey: "test-api-key",
+          fetcher: fakeFetch,
+        });
+
+        await expect(client.generate({
+          model: modelId,
+          mode,
+          messages,
+        })).rejects.toMatchObject({
+          statusCode: 422,
+          code: "MODEL_NOT_FREE",
+        });
+
+        expect(fakeFetch).toHaveBeenCalledOnce();
+        expect(String(fakeFetch.mock.calls[0][0])).toMatch(/\/models$/);
+      });
+    }
+  );
 
   it("devuelve métricas de uso", async () => {
     const client = new OpenRouterStructuredClient({

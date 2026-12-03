@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config/env.js';
 
@@ -45,5 +45,44 @@ describe('API principal en modo mock', () => {
   it('rechaza una extracción inválida', async () => {
     const response = await request(app).post('/api/v1/extract').send({ text: 'Hola' });
     expect(response.status).toBe(400);
+  });
+});
+
+describe('API principal en modo openrouter (transporte simulado)', () => {
+  it.each(['structured', 'json_mode'])('bloquea cargos por solicitud en %s', async (mode) => {
+    const model = 'test/model:free';
+    const fakeFetch = vi.fn(async (url: string | URL) => {
+      if (!String(url).endsWith('/models')) {
+        throw new Error('No debe solicitar una generación');
+      }
+
+      return new Response(JSON.stringify({
+        data: [{
+          id: model,
+          pricing: { prompt: '0', completion: '0', request: '0.01' },
+          architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+          supported_parameters: ['structured_outputs', 'response_format'],
+        }],
+      }), { status: 200 });
+    });
+
+    vi.stubGlobal('fetch', fakeFetch);
+    try {
+      const openRouterApp = createApp(loadConfig({
+        AI_EXECUTION_MODE: 'openrouter',
+        OPENROUTER_API_KEY: 'test-api-key',
+        OPENROUTER_MODEL: model,
+      }));
+
+      const response = await request(openRouterApp).post('/api/v1/extract')
+        .send({ text: 'Desarrollar una API REST con Express.', mode });
+
+      expect(response.status).toBe(422);
+      expect(response.body.error.code).toBe('MODEL_NOT_FREE');
+      expect(fakeFetch).toHaveBeenCalledOnce();
+      expect(String(fakeFetch.mock.calls[0][0])).toMatch(/\/models$/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

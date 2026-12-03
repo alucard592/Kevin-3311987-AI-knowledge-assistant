@@ -61,6 +61,8 @@ const modelCatalogSchema = z.object({
           z.string(),
           z.number(),
         ]),
+
+        request: z.unknown().optional(),
       }),
 
       supported_parameters:
@@ -241,18 +243,26 @@ export class OpenRouterStructuredClient
       );
     }
 
-    const promptPrice =
-      Number(model.pricing.prompt);
+    // Los tres precios deben ser explícitos y verificablemente cero.
+    const prices = [
+      model.pricing.prompt,
+      model.pricing.completion,
+      model.pricing.request,
+    ];
 
-    const completionPrice =
-      Number(model.pricing.completion);
+    if (!prices.every((price) => {
+      if (typeof price === "number") {
+        return Number.isFinite(price) && price === 0;
+      }
 
-    if (
-      !Number.isFinite(promptPrice) ||
-      !Number.isFinite(completionPrice) ||
-      promptPrice !== 0 ||
-      completionPrice !== 0
-    ) {
+      // Aceptar cero decimal (incluida notación científica),
+      // sin interpretar valores vacíos o subdesbordados como cero.
+      return (
+        typeof price === "string" &&
+        /^[+-]?(?:0+(?:\.0*)?|\.0+)(?:[eE][+-]?\d+)?$/.test(price.trim()) &&
+        Number(price) === 0
+      );
+    })) {
       throw new ApiError(
         422,
         "MODEL_NOT_FREE",
