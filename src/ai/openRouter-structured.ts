@@ -45,6 +45,30 @@ export interface OpenRouterStructuredConfig {
   fetcher?: FetchFunction;
 }
 
+// Conservar precios numéricos subdesbordados antes de validar el catálogo.
+// El primer parseo verifica la sintaxis JSON original; las cadenas se dejan intactas.
+function parseModelCatalog(source: string): unknown {
+  const parsed: unknown = JSON.parse(source);
+
+  const preserved = source.replace(
+    /"(?:[^"\\]|\\[\s\S])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
+    (token) => {
+      if (
+        token.startsWith('"') ||
+        Number(token) !== 0 ||
+        !/[1-9]/.test(token.split(/[eE]/)[0] ?? "")
+      ) {
+        return token;
+      }
+
+      // No confundir un número no nulo con cero por pérdida de precisión.
+      return JSON.stringify(token);
+    }
+  );
+
+  return preserved === source ? parsed : JSON.parse(preserved);
+}
+
 // Esquema de los metadatos del catálogo.
 const modelCatalogSchema = z.object({
   data: z.array(
@@ -155,7 +179,9 @@ export class OpenRouterStructuredClient
       let data: unknown;
 
       try {
-        data = await response.json();
+        data = path === "/models"
+          ? parseModelCatalog(await response.text())
+          : await response.json();
       } catch {
         throw new ApiError(
           502,

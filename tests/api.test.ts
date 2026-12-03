@@ -86,3 +86,95 @@ describe('API principal en modo openrouter (transporte simulado)', () => {
     }
   });
 });
+
+describe('Precios JSON numéricos sin pérdida de precisión', () => {
+  const model = 'test/model:free';
+  const fields = ['prompt', 'completion', 'request'] as const;
+  const modes = ['structured', 'json_mode'] as const;
+
+  describe.each(modes)('modo %s', (mode) => {
+    it.each(fields.flatMap(field =>
+      ['1e-999', '-1e-999', '9.99e-9999', '0.0001e-999'].map(raw => ({ field, raw }))
+    ))('rechaza $field = $raw antes de generar', async ({ field, raw }) => {
+      const pricing = { prompt: '0', completion: '0', request: '0', [field]: '__RAW_PRICE__' };
+      // Inyectar el literal en el JSON original, sin redondearlo con JSON.stringify.
+      const catalog = JSON.stringify({
+        data: [{
+          id: model,
+          pricing,
+          architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+          supported_parameters: ['structured_outputs', 'response_format'],
+        }],
+      }).replace('"__RAW_PRICE__"', raw);
+
+      const fakeFetch = vi.fn(async (url: string | URL) => {
+        if (!String(url).endsWith('/models')) {
+          throw new Error('No debe solicitar una generación');
+        }
+        return new Response(catalog, { status: 200 });
+      });
+
+      vi.stubGlobal('fetch', fakeFetch);
+      try {
+        const app = createApp(loadConfig({
+          AI_EXECUTION_MODE: 'openrouter',
+          OPENROUTER_API_KEY: 'test-api-key',
+          OPENROUTER_MODEL: model,
+        }));
+        const response = await request(app).post('/api/v1/extract')
+          .send({ text: 'Desarrollar una API REST con Express.', mode });
+
+        expect(response.status).toBe(422);
+        expect(response.body.error.code).toBe('MODEL_NOT_FREE');
+        expect(fakeFetch).toHaveBeenCalledOnce();
+        expect(String(fakeFetch.mock.calls[0][0])).toMatch(/\/models$/);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it.each(['0', '-0', '0.000', '0e-999'])('acepta el cero numérico exacto %s', async (raw) => {
+      const catalog = JSON.stringify({
+        data: [{
+          id: model,
+          pricing: { prompt: '__ZERO__', completion: '__ZERO__', request: '__ZERO__' },
+          architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+          supported_parameters: ['structured_outputs', 'response_format'],
+        }],
+      }).replaceAll('"__ZERO__"', raw);
+
+      const fakeFetch = vi.fn(async (url: string | URL) => {
+        if (String(url).endsWith('/models')) {
+          return new Response(catalog, { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({
+            title: 'Actividad de prueba',
+            summary: 'Implementar una API REST con Express.',
+            topics: ['Express'],
+            difficulty: 'media',
+            estimatedHours: 3,
+            deadline: null,
+          }) } }],
+        }), { status: 200 });
+      });
+
+      vi.stubGlobal('fetch', fakeFetch);
+      try {
+        const app = createApp(loadConfig({
+          AI_EXECUTION_MODE: 'openrouter',
+          OPENROUTER_API_KEY: 'test-api-key',
+          OPENROUTER_MODEL: model,
+        }));
+        const response = await request(app).post('/api/v1/extract')
+          .send({ text: 'Desarrollar una API REST con Express.', mode });
+
+        expect(response.status).toBe(200);
+        expect(response.body.mode).toBe(mode);
+        expect(fakeFetch).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+  });
+});
