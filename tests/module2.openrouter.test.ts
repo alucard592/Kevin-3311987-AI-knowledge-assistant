@@ -7,7 +7,7 @@ import {
 
 import {
   OpenRouterStructuredClient,
-} from "../src/ai/openrouter-structured.js";
+} from "../src/ai/openRouter-structured.js";
 
 const modelId = "test/model:free";
 
