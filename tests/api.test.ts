@@ -178,3 +178,78 @@ describe('Precios JSON numéricos sin pérdida de precisión', () => {
     });
   });
 });
+
+describe('Política de gratuidad de /ask (transporte simulado)', () => {
+  const model = 'test/model:free';
+  const fields = ['prompt', 'completion', 'request'] as const;
+
+  it.each(fields.flatMap(field =>
+    ['1e-999', '-1e-999', '0.01', '', '0x0', 'NaN'].map(price => ({ field, price }))
+  ))('rechaza $field = $price antes de generar', async ({ field, price }) => {
+    const fakeFetch = vi.fn(async (url: string | URL) => {
+      if (!String(url).endsWith('/models')) {
+        throw new Error('No debe solicitar una generación');
+      }
+      return new Response(JSON.stringify({
+        data: [{
+          id: model,
+          pricing: { prompt: '0', completion: '0', request: '0', [field]: price },
+          architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+        }],
+      }), { status: 200 });
+    });
+
+    vi.stubGlobal('fetch', fakeFetch);
+    try {
+      const app = createApp(loadConfig({
+        AI_EXECUTION_MODE: 'openrouter',
+        OPENROUTER_API_KEY: 'test-api-key',
+        OPENROUTER_MODEL: model,
+      }));
+      const response = await request(app).post('/api/v1/ask')
+        .send({ question: '¿Qué es una API REST?' });
+
+      expect(response.status).toBe(503);
+      expect(response.body.error.code).toBe('FREE_MODEL_UNAVAILABLE');
+      expect(fakeFetch).toHaveBeenCalledOnce();
+      expect(String(fakeFetch.mock.calls[0][0])).toMatch(/\/models$/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(['0', '0.000', '0e-999'])('acepta cero exacto en cadena %s', async (price) => {
+    const fakeFetch = vi.fn(async (url: string | URL) => {
+      if (String(url).endsWith('/models')) {
+        return new Response(JSON.stringify({
+          data: [{
+            id: model,
+            pricing: { prompt: price, completion: price, request: price },
+            architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+          }],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        model,
+        choices: [{ message: { content: 'Respuesta simulada.' } }],
+      }), { status: 200 });
+    });
+
+    vi.stubGlobal('fetch', fakeFetch);
+    try {
+      const app = createApp(loadConfig({
+        AI_EXECUTION_MODE: 'openrouter',
+        OPENROUTER_API_KEY: 'test-api-key',
+        OPENROUTER_MODEL: model,
+      }));
+      const response = await request(app).post('/api/v1/ask')
+        .send({ question: '¿Qué es una API REST?' });
+
+      expect(response.status).toBe(200);
+      expect(response.body.data.answer).toBe('Respuesta simulada.');
+      expect(fakeFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

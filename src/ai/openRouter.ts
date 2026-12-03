@@ -4,6 +4,7 @@ import type { AppConfig } from '../config/env.js';
 import type { InferenceResult } from '../contracts/ask.js';
 
 import { ApiError } from '../errors/api-error.js';
+import { isExactZeroPrice } from './free-price.js';
 
 const listedModel = z.object({
   id: z.string(),
@@ -60,12 +61,7 @@ export function isVerifiedFreeTextModel(
     model.id === selectedId &&
     selectedId.endsWith(':free') &&
 
-    prices.every(
-      price =>
-        price.trim() !== '' &&
-        Number.isFinite(Number(price)) &&
-        Number(price) === 0
-    ) &&
+    prices.every(isExactZeroPrice) &&
 
     model.architecture.input_modalities.includes('text') &&
     model.architecture.output_modalities.includes('text')

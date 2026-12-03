@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { ApiError } from "../errors/api-error.js";
+import { isExactZeroPrice } from "./free-price.js";
 
 import {
   activityJsonSchema,
@@ -276,19 +277,7 @@ export class OpenRouterStructuredClient
       model.pricing.request,
     ];
 
-    if (!prices.every((price) => {
-      if (typeof price === "number") {
-        return Number.isFinite(price) && price === 0;
-      }
-
-      // Aceptar cero decimal (incluida notación científica),
-      // sin interpretar valores vacíos o subdesbordados como cero.
-      return (
-        typeof price === "string" &&
-        /^[+-]?(?:0+(?:\.0*)?|\.0+)(?:[eE][+-]?\d+)?$/.test(price.trim()) &&
-        Number(price) === 0
-      );
-    })) {
+    if (!prices.every(isExactZeroPrice)) {
       throw new ApiError(
         422,
         "MODEL_NOT_FREE",
